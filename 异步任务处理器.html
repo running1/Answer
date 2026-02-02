@@ -1,283 +1,282 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <title>异步任务处理器</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
+  <head>
+    <meta charset="UTF-8" />
+    <title>异步任务处理器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
 
-<body class="bg-gray-100 min-h-screen flex items-center justify-center">
-  <div class="w-full max-w-3xl bg-white rounded-xl shadow-lg p-6 space-y-6">
-    <h1 class="text-2xl font-bold text-gray-800">异步任务处理器</h1>
+  <body class="bg-gray-100 min-h-screen flex items-center justify-center">
+    <div class="w-full max-w-3xl bg-white rounded-xl shadow-lg p-6 space-y-6">
+      <h1 class="text-2xl font-bold text-gray-800">异步任务处理器</h1>
 
-    <!-- 操作区 -->
-    <div class="flex items-center gap-4">
-      <button
-        id="startBtn"
-        class="px-5 py-2 rounded-lg bg-blue-600 text-white font-medium
-               hover:bg-blue-700 active:scale-95 transition
-               disabled:bg-gray-400 disabled:cursor-not-allowed disabled:active:scale-100"
-      >
-        开始处理
-      </button>
-      <div class="text-gray-700 font-semibold">
-        状态：<span id="status">空闲</span>
+      <!-- 操作区 -->
+      <div class="flex items-center gap-4">
+        <button
+          id="startBtn"
+          class="px-5 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 active:scale-95 transition disabled:bg-gray-400 disabled:cursor-not-allowed disabled:active:scale-100"
+        >
+          开始处理
+        </button>
+        <div class="text-gray-700 font-semibold">
+          状态：<span id="status">空闲</span>
+        </div>
+      </div>
+
+      <!-- 进度 -->
+      <div class="space-y-2">
+        <div id="progress" class="text-sm text-gray-600">
+          加载次数：0 | 已处理文件：0 / 0（成功：0，失败：0）
+        </div>
+        <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+          <div
+            id="progressBar"
+            class="h-full bg-green-500 transition-all duration-300"
+            style="width: 0%"
+          ></div>
+        </div>
+      </div>
+
+      <!-- 控制台 -->
+      <div>
+        <div class="text-sm font-semibold text-gray-700 mb-2">控制台输出：</div>
+        <pre
+          id="console"
+          class="bg-black text-xs rounded-lg p-4 h-64 overflow-y-auto whitespace-pre-wrap"
+        ></pre>
       </div>
     </div>
 
-    <!-- 进度 -->
-    <div class="space-y-2">
-      <div id="progress" class="text-sm text-gray-600">
-        加载次数：0 | 已处理文件：0 / 0（成功：0，失败：0）
-      </div>
-      <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
-        <div
-          id="progressBar"
-          class="h-full bg-green-500 transition-all duration-300"
-          style="width: 0%"
-        ></div>
-      </div>
-    </div>
+    <script>
+      class TaskProcessor {
+        constructor() {
+          // DOM元素
+          this.consoleEl = document.getElementById("console");
+          this.statusEl = document.getElementById("status");
+          this.progressEl = document.getElementById("progress");
+          this.progressBarEl = document.getElementById("progressBar");
+          this.startBtn = document.getElementById("startBtn");
 
-    <!-- 控制台 -->
-    <div>
-      <div class="text-sm font-semibold text-gray-700 mb-2">控制台输出：</div>
-      <pre
-        id="console"
-        class="bg-black text-xs rounded-lg p-4
-               h-64 overflow-y-auto whitespace-pre-wrap"
-      ></pre>
-    </div>
-  </div>
+          // 核心统计变量
+          this.processCount = 0; // 累计加载尝试次数
+          this.totalFileCount = 0; // 总文件数
+          this.running = false; // 运行状态
 
-  <script>
-    class TaskProcessor {
-      constructor() {
-        // DOM元素
-        this.consoleEl = document.getElementById('console')
-        this.statusEl = document.getElementById('status')
-        this.progressEl = document.getElementById('progress')
-        this.progressBarEl = document.getElementById('progressBar')
-        this.startBtn = document.getElementById('startBtn')
-
-        // 核心统计变量
-        this.processCount = 0          // 累计加载尝试次数
-        this.totalFileCount = 0        // 总文件数
-        this.running = false           // 运行状态
-
-        this.successFiles = new Set()  // 最终成功的文件集合
-        this.failedFiles = new Set()   // 最终失败的文件集合
-        this.processedFiles = new Set()// 已处理（无论成败）的文件集合
-      }
-
-      // 日志输出
-      log(msg, type = 'info') {
-        const time = new Date().toLocaleTimeString()
-        let colorClass = 'text-green-400'
-        if (type === 'error') colorClass = 'text-red-400'
-        if (type === 'warn') colorClass = 'text-yellow-400'
-
-        this.consoleEl.innerHTML +=
-          `<span class="${colorClass}">[${time}] ${msg}</span>\n`
-        this.consoleEl.scrollTop = this.consoleEl.scrollHeight
-      }
-
-      // 设置状态
-      setStatus(status) {
-        this.statusEl.textContent = `${status}`
-      }
-
-      // 更新进度
-      updateProgress() {
-        const successCount = this.successFiles.size
-        const failedCount = this.failedFiles.size
-        const completedCount = this.processedFiles.size
-
-        // 进度文本
-        this.progressEl.textContent =
-          `加载次数：${this.processCount} | 已处理文件：${completedCount} / ${this.totalFileCount}（成功：${successCount}，失败：${failedCount}）`
-        
-        // 进度条百分比
-        const percent = this.totalFileCount
-          ? (completedCount / this.totalFileCount) * 100
-          : 0
-        this.progressBarEl.style.width = `${Math.min(percent, 100)}%`
-      }
-
-      // 禁用/启用按钮
-      disableButton() {
-        this.startBtn.disabled = true
-      }
-      enableButton() {
-        this.startBtn.disabled = false
-      }
-
-      // 开始处理逻辑
-      async onStartBtnClick() {
-        if (this.running) return
-        this.running = true
-        this.disableButton()
-
-        try {
-          // 重置统计
-          this.processCount = 0
-          this.totalFileCount = 0
-          this.successFiles.clear()
-          this.failedFiles.clear()
-          this.processedFiles.clear()
-          this.consoleEl.innerHTML = ''
-          this.updateProgress()
-
-          this.setStatus('进行中')
-          this.log('开始加载配置文件...')
-
-          // 加载配置文件
-          const files = await this.loadConfig()
-          this.totalFileCount = files.length
-          this.updateProgress()
-          this.log(`配置加载完成，共 ${this.totalFileCount} 个文件`)
-
-          // 生成任务
-          const tasks = files.map(file => async () => {
-            if (this.processedFiles.has(file)) return
-            
-            try {
-              await this.retry(
-                () => this.withTimeout(this.loadFile(file), 2500),
-                3,
-                500,
-                file
-              )
-              if (!this.successFiles.has(file)) {
-                this.successFiles.add(file)
-                this.processedFiles.add(file)
-                this.updateProgress()
-              }
-            } catch (e) {
-              if (!this.failedFiles.has(file)) {
-                this.failedFiles.add(file)
-                this.processedFiles.add(file)
-                this.updateProgress()
-              }
-              this.log(`❌ ${file} 最终加载失败：${e.message}`, 'error')
-            }
-          })
-
-          // 执行并发任务
-          await this.asyncPool(3, tasks)
-
-          // 初始化系统
-          this.log('所有文件加载完成，开始初始化系统...')
-          await this.initSystem()
-
-          // 最终统计
-          this.setStatus('已完成')
-          this.log(`🎉 任务全部完成 | 总加载次数：${this.processCount} | 成功文件：${this.successFiles.size} / 总文件：${this.totalFileCount} | 失败文件：${this.failedFiles.size}`)
-          this.enableButton()
-        } catch (e) {
-          this.setStatus('失败')
-          this.log('❌ 任务整体异常：' + e.message, 'error')
-          this.enableButton()
-        } finally {
-          this.running = false
+          this.successFiles = new Set(); // 最终成功的文件集合
+          this.failedFiles = new Set(); // 最终失败的文件集合
+          this.processedFiles = new Set(); // 已处理（无论成败）的文件集合
         }
-      }
 
-      // 并发池
-      async asyncPool(limit, tasks) {
-        const executing = new Set()
-        const results = []
+        // 日志输出
+        log(msg, type = "info") {
+          const time = new Date().toLocaleTimeString();
+          let colorClass = "text-green-400";
+          if (type === "error") colorClass = "text-red-400";
+          if (type === "warn") colorClass = "text-yellow-400";
 
-        for (const task of tasks) {
-          const p = Promise.resolve().then(() => task())
-          results.push(p)
-          executing.add(p)
+          this.consoleEl.innerHTML += `<span class="${colorClass}">[${time}] ${msg}</span>\n`;
+          this.consoleEl.scrollTop = this.consoleEl.scrollHeight;
+        }
 
-          const remove = () => executing.delete(p)
-          p.then(remove, remove)
+        // 设置状态
+        setStatus(status) {
+          this.statusEl.textContent = `${status}`;
+        }
 
-          if (executing.size >= limit) {
-            await Promise.race(executing)
+        // 更新进度
+        updateProgress() {
+          const successCount = this.successFiles.size;
+          const failedCount = this.failedFiles.size;
+          const completedCount = this.processedFiles.size;
+
+          // 进度文本
+          this.progressEl.textContent = `加载次数：${this.processCount} | 已处理文件：${completedCount} / ${this.totalFileCount}（成功：${successCount}，失败：${failedCount}）`;
+
+          // 进度条百分比
+          const percent = this.totalFileCount
+            ? (completedCount / this.totalFileCount) * 100
+            : 0;
+          this.progressBarEl.style.width = `${Math.min(percent, 100)}%`;
+        }
+
+        // 禁用/启用按钮
+        disableButton() {
+          this.startBtn.disabled = true;
+        }
+        enableButton() {
+          this.startBtn.disabled = false;
+        }
+
+        // 开始处理逻辑
+        async onStartBtnClick() {
+          if (this.running) return;
+          this.running = true;
+          this.disableButton();
+
+          try {
+            // 重置统计
+            this.processCount = 0;
+            this.totalFileCount = 0;
+            this.successFiles.clear();
+            this.failedFiles.clear();
+            this.processedFiles.clear();
+            this.consoleEl.innerHTML = "";
+            this.updateProgress();
+
+            this.setStatus("进行中");
+            this.log("开始加载配置文件...");
+
+            // 加载配置文件
+            const files = await this.loadConfig();
+            this.totalFileCount = files.length;
+            this.updateProgress();
+            this.log(`配置加载完成，共 ${this.totalFileCount} 个文件`);
+
+            // 生成任务
+            const tasks = files.map((file) => async () => {
+              if (this.processedFiles.has(file)) return;
+
+              try {
+                await this.retry(
+                  () => this.withTimeout(this.loadFile(file), 2500),
+                  3,
+                  500,
+                  file,
+                );
+                if (!this.successFiles.has(file)) {
+                  this.successFiles.add(file);
+                  this.processedFiles.add(file);
+                  this.updateProgress();
+                }
+              } catch (e) {
+                if (!this.failedFiles.has(file)) {
+                  this.failedFiles.add(file);
+                  this.processedFiles.add(file);
+                  this.updateProgress();
+                }
+                this.log(`❌ ${file} 最终加载失败：${e.message}`, "error");
+              }
+            });
+
+            // 执行并发任务
+            await this.asyncPool(3, tasks);
+
+            // 初始化系统
+            this.log("所有文件加载完成，开始初始化系统...");
+            await this.initSystem();
+
+            // 最终统计
+            this.setStatus("已完成");
+            this.log(
+              `🎉 任务全部完成 | 总加载次数：${this.processCount} | 成功文件：${this.successFiles.size} / 总文件：${this.totalFileCount} | 失败文件：${this.failedFiles.size}`,
+            );
+            this.enableButton();
+          } catch (e) {
+            this.setStatus("失败");
+            this.log("❌ 任务整体异常：" + e.message, "error");
+            this.enableButton();
+          } finally {
+            this.running = false;
           }
         }
 
-        await Promise.all(results)
-      }
+        // 并发池
+        async asyncPool(limit, tasks) {
+          const executing = new Set();
+          const results = [];
 
-      // 超时封装
-      withTimeout(promise, ms) {
-        return Promise.race([
-          promise,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('加载超时')), ms)
-          )
-        ])
-      }
+          for (const task of tasks) {
+            const p = Promise.resolve().then(() => task());
+            results.push(p);
+            executing.add(p);
 
-      // 重试逻辑
-      async retry(fn, retries, delay, file) {
-        try {
-          return await fn()
-        } catch (e) {
-          if (retries <= 0) {
-            this.log(`⚠️ ${file} 重试次数耗尽`, 'warn')
-            throw e
+            const remove = () => executing.delete(p);
+            p.then(remove, remove);
+
+            if (executing.size >= limit) {
+              await Promise.race(executing);
+            }
           }
-          this.log(
-            `⚠️ ${file} 加载失败（剩余重试${retries}次），${delay}ms后重试`,
-            'warn'
-          )
-          await new Promise(r => setTimeout(r, delay))
-          return this.retry(fn, retries - 1, delay * 2, file)
+
+          await Promise.all(results);
+        }
+
+        // 超时封装
+        withTimeout(promise, ms) {
+          return Promise.race([
+            promise,
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error("加载超时")), ms),
+            ),
+          ]);
+        }
+
+        // 重试逻辑
+        async retry(fn, retries, delay, file) {
+          try {
+            return await fn();
+          } catch (e) {
+            if (retries <= 0) {
+              this.log(`⚠️ ${file} 重试次数耗尽`, "warn");
+              throw e;
+            }
+            this.log(
+              `⚠️ ${file} 加载失败（剩余重试${retries}次），${delay}ms后重试`,
+              "warn",
+            );
+            await new Promise((r) => setTimeout(r, delay));
+            return this.retry(fn, retries - 1, delay * 2, file);
+          }
+        }
+
+        // 加载配置文件
+        async loadConfig() {
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              resolve(Array.from({ length: 10 }, (_, i) => `file-${i + 1}`));
+            }, 800);
+          });
+        }
+
+        // 加载单个文件
+        async loadFile(file) {
+          const currentAttemptCount = ++this.processCount;
+          this.log(`🔄 第${currentAttemptCount}次加载尝试：${file}`);
+
+          return new Promise((resolve, reject) => {
+            const time = 1000 + Math.random() * 2000;
+            setTimeout(() => {
+              if (Math.random() < 0.9) {
+                this.log(`✅ 第${currentAttemptCount}次加载：${file} 成功`);
+                resolve();
+              } else {
+                this.log(
+                  `❌ 第${currentAttemptCount}次加载：${file} 失败（临时）`,
+                  "warn",
+                );
+                reject(new Error("本次加载失败"));
+              }
+            }, time);
+          });
+        }
+
+        // 系统初始化
+        async initSystem() {
+          this.log("⚙️ 系统初始化中...");
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              this.log("✅ 系统初始化完成");
+              resolve();
+            }, 1000);
+          });
         }
       }
 
-      // 加载配置文件
-      async loadConfig() {
-        return new Promise(resolve => {
-          setTimeout(() => {
-            resolve(Array.from({ length: 10 }, (_, i) => `file-${i + 1}`))
-          }, 800)
-        })
-      }
-
-      // 加载单个文件
-      async loadFile(file) {
-        const currentAttemptCount = ++this.processCount;
-        this.log(`🔄 第${currentAttemptCount}次加载尝试：${file}`);
-
-
-        return new Promise((resolve, reject) => {
-          const time = 1000 + Math.random() * 2000;
-          setTimeout(() => {
-            if (Math.random() < 0.9) {
-              this.log(`✅ 第${currentAttemptCount}次加载：${file} 成功`)
-              resolve()
-            } else {
-              this.log(`❌ 第${currentAttemptCount}次加载：${file} 失败（临时）`, 'warn')
-              reject(new Error('本次加载失败'))
-            }
-          }, time)
-        })
-      }
-
-      // 系统初始化
-      async initSystem() {
-        this.log('⚙️ 系统初始化中...')
-        return new Promise(resolve => {
-          setTimeout(() => {
-            this.log('✅ 系统初始化完成')
-            resolve()
-          }, 1000)
-        })
-      }
-    }
-
-    // 初始化处理器
-    const processor = new TaskProcessor()
-    document
-      .getElementById('startBtn')
-      .addEventListener('click', () => processor.onStartBtnClick())
-  </script>
-</body>
+      // 初始化处理器
+      const processor = new TaskProcessor();
+      document
+        .getElementById("startBtn")
+        .addEventListener("click", () => processor.onStartBtnClick());
+    </script>
+  </body>
 </html>

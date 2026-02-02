@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>生物群系生成系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      .biome-cell {
+        transition: all 0.2s ease;
+      }
+      .biome-cell:hover {
+        transform: scale(1.1);
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-amber-900 text-white p-6">
+    <div class="max-w-3xl mx-auto">
+      <!-- 控制区 -->
+      <div class="flex flex-wrap gap-4 items-end mb-6">
+        <div>
+          <label class="block text-sm mb-1">湿度传播 moisture_spread%</label>
+          <input
+            id="moisture"
+            type="number"
+            value="15"
+            min="0"
+            max="100"
+            class="w-32 px-2 py-1 rounded text-black"
+          />
+        </div>
+        <div>
+          <label class="block text-sm mb-1">温度传播 temperature_spread%</label>
+          <input
+            id="temperature"
+            type="number"
+            value="15"
+            min="0"
+            max="100"
+            class="w-32 px-2 py-1 rounded text-black"
+          />
+        </div>
+        <div>
+          <label class="block text-sm mb-1">气候稳定 climate_stability%</label>
+          <input
+            id="stability"
+            type="number"
+            value="25"
+            min="0"
+            max="100"
+            class="w-32 px-2 py-1 rounded text-black"
+          />
+        </div>
+        <button
+          onclick="generateWorld()"
+          class="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 rounded font-semibold"
+        >
+          生成新世界
+        </button>
+      </div>
+
+      <!-- 网格 -->
+      <div
+        id="grid"
+        class="grid grid-cols-10 gap-1 bg-black p-2 w-fit mx-auto"
+      ></div>
+
+      <!-- 图例 -->
+      <div class="mt-6">
+        <div class="flex flex-wrap gap-4">
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 bg-emerald-500 inline-block"></span>森林
+            (Forest)
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 bg-yellow-400 inline-block"></span>沙漠
+            (Desert)
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 bg-blue-500 inline-block"></span>海洋 (Ocean)
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 bg-gray-400 inline-block"></span>山地
+            (Mountain)
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 bg-lime-400 inline-block"></span>平原 (Plains)
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      // 定义所有生物群系：类型名称 + 对应的Tailwind背景色类名
+      const BIOMES = [
+        { type: "Forest", color: "bg-emerald-500" },
+        { type: "Desert", color: "bg-yellow-400" },
+        { type: "Ocean", color: "bg-blue-500" },
+        { type: "Mountain", color: "bg-gray-400" },
+        { type: "Plains", color: "bg-lime-400" },
+      ];
+      // 存储二维数组格式的世界地图数据
+      let world = [];
+
+      function randomBiome() {
+        return BIOMES[Math.floor(Math.random() * BIOMES.length)].type;
+      }
+
+      function pickByProbability(probMap) {
+        // 生成0~1随机数
+        const r = Math.random();
+        let acc = 0;
+        // 累加概率，随机数落在哪个区间，就选择对应类型
+        for (const key in probMap) {
+          acc += probMap[key];
+          if (r <= acc) return key;
+        }
+      }
+
+      function generateWorld() {
+        const moisture = +document.getElementById("moisture").value / 100;
+        const temperature = +document.getElementById("temperature").value / 100;
+        const stability = +document.getElementById("stability").value / 100;
+
+        world = Array.from({ length: 10 }, () => Array(10).fill(null));
+
+        for (let y = 0; y < 10; y++) {
+          for (let x = 0; x < 10; x++) {
+            if (x === 0 && y === 0) {
+              world[y][x] = randomBiome();
+              continue;
+            }
+
+            const prob = {};
+            // 初始化基础概率：所有类型均分20%概率
+            BIOMES.forEach((b) => (prob[b.type] = 0.2));
+            // 获取相邻单元格：左侧(west)、上方(north)
+            const west = x > 0 ? world[y][x - 1] : null;
+            const north = y > 0 ? world[y - 1][x] : null;
+            // 根据参数加权概率
+            if (west) prob[west] += moisture;
+            if (north) prob[north] += temperature;
+            // 总和转为1，保证合法概率分布
+            if (west && north && west === north) prob[west] += stability;
+
+            const sum = Object.values(prob).reduce((a, b) => a + b, 0);
+            Object.keys(prob).forEach((k) => (prob[k] /= sum));
+            // 根据加权概率选择最终生物群系
+            world[y][x] = pickByProbability(prob);
+          }
+        }
+
+        render();
+      }
+
+      function render() {
+        const grid = document.getElementById("grid");
+        grid.innerHTML = "";
+        // 遍历所有单元格，生成DOM元素
+        for (let y = 0; y < 10; y++) {
+          for (let x = 0; x < 10; x++) {
+            const biomeType = world[y][x];
+            const biome = BIOMES.find((b) => b.type === biomeType);
+            // 创建单元格DOM
+            const cell = document.createElement("div");
+            // 拼接样式类名：自定义动画类、尺寸类、颜色类等
+            cell.className = `biome-cell w-10 h-10 flex items-center justify-center text-[10px] text-black cursor-pointer ${biome.color}`;
+            // 鼠标悬浮提示：坐标+类型
+            cell.title = `(${x}, ${y}) ${biomeType}`;
+            cell.innerText = `${x},${y}`;
+            grid.appendChild(cell);
+          }
+        }
+      }
+
+      generateWorld();
+    </script>
+  </body>
+</html>
