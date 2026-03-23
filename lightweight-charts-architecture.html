@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lightweight Charts Two-Pane Drawing Demo</title>
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Inter, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f5f7ff;
+        color: #222;
+      }
+      .page {
+        max-width: 1240px;
+        margin: 18px auto;
+        padding: 0 12px 18px;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      button {
+        border: 1px solid #d7dcff;
+        background: #fff;
+        color: #4853a6;
+        border-radius: 6px;
+        padding: 7px 12px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #f2f4ff;
+      }
+      button.active {
+        background: #4c62ff;
+        border-color: #4c62ff;
+        color: #fff;
+      }
+      .status {
+        font-size: 12px;
+        color: #61698f;
+      }
+      .chart-shell {
+        border: 1px solid #e8ebff;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #fff;
+      }
+      .main-pane {
+        position: relative;
+        height: 420px;
+      }
+      .sub-pane {
+        position: relative;
+        height: 180px;
+        border-top: 1px solid #eef1ff;
+      }
+      #main-chart,
+      #sub-chart {
+        width: 100%;
+        height: 100%;
+      }
+      #drawing-layer {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      .legend {
+        padding: 8px 12px;
+        border-top: 1px dashed #eef1ff;
+        font-size: 12px;
+        color: #6a739f;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="toolbar">
+        <button id="toggle-draw">Draw Segment: OFF</button>
+        <button id="cancel-draw">Cancel Current Segment</button>
+        <button id="clear-segments">Clear Saved Segments</button>
+        <span id="status" class="status">Ready</span>
+      </div>
+
+      <div class="chart-shell">
+        <div id="main-pane" class="main-pane">
+          <div id="main-chart"></div>
+          <canvas id="drawing-layer"></canvas>
+        </div>
+        <div class="sub-pane">
+          <div id="sub-chart"></div>
+        </div>
+        <div class="legend">
+          Architecture: main chart + sub chart + custom overlay canvas. Segments
+          are stored in localStorage.
+        </div>
+      </div>
+    </div>
+
+    <script>
+      class LightweightTwoPaneDemo {
+        constructor() {
+          this.storageKey = "lw-demo:segments:v1";
+          this.segments = this.loadSegments();
+          this.pendingStart = null;
+          this.hoverDataPoint = null;
+          this.dragging = null;
+          this.drawEnabled = false;
+          this.syncingRange = false;
+
+          this.mainPaneEl = document.getElementById("main-pane");
+          this.mainChartEl = document.getElementById("main-chart");
+          this.subChartEl = document.getElementById("sub-chart");
+          this.overlay = document.getElementById("drawing-layer");
+          this.overlayCtx = this.overlay.getContext("2d");
+          this.toggleDrawBtn = document.getElementById("toggle-draw");
+          this.cancelDrawBtn = document.getElementById("cancel-draw");
+          this.clearSegmentsBtn = document.getElementById("clear-segments");
+          this.statusEl = document.getElementById("status");
+
+          this.buildCharts();
+          this.attachEvents();
+          this.resizeObserver = new ResizeObserver(() => this.handleResize());
+          this.resizeObserver.observe(this.mainPaneEl);
+          this.resizeObserver.observe(this.subChartEl);
+          this.handleResize();
+          this.setStatus("Ready");
+          this.redrawOverlay();
+        }
+
+        buildCharts() {
+          const baseGrid = {
+            vertLines: { color: "#f0f3ff" },
+            horzLines: { color: "#f0f3ff" },
+          };
+          const interactiveScale = {
+            mouseWheel: true,
+            pinch: true,
+            axisPressedMouseMove: {
+              time: true,
+              price: true,
+            },
+          };
+          const interactiveScroll = {
+            mouseWheel: true,
+            pressedMouseMove: true,
+            horzTouchDrag: true,
+            vertTouchDrag: false,
+          };
+
+          this.mainChart = LightweightCharts.createChart(this.mainChartEl, {
+            layout: { textColor: "#6b74a3", background: { color: "#ffffff" } },
+            rightPriceScale: { visible: true, borderColor: "#edf0ff" },
+            leftPriceScale: { visible: true, borderColor: "#edf0ff" },
+            grid: baseGrid,
+            timeScale: { borderColor: "#edf0ff", timeVisible: true },
+            handleScale: interactiveScale,
+            handleScroll: interactiveScroll,
+            crosshair: {
+              mode: LightweightCharts.CrosshairMode.Normal,
+              vertLine: { color: "#aeb6e9", width: 1, style: 2 },
+              horzLine: { color: "#aeb6e9", width: 1, style: 2 },
+            },
+          });
+
+          this.subChart = LightweightCharts.createChart(this.subChartEl, {
+            layout: { textColor: "#7982b0", background: { color: "#ffffff" } },
+            rightPriceScale: { visible: true, borderColor: "#edf0ff" },
+            leftPriceScale: { visible: false },
+            grid: baseGrid,
+            timeScale: { borderColor: "#edf0ff", timeVisible: true },
+            handleScale: interactiveScale,
+            handleScroll: interactiveScroll,
+          });
+
+          this.primarySeries = this.mainChart.addLineSeries({
+            color: "#3f87ff",
+            lineWidth: 2,
+            priceScaleId: "right",
+            title: "wind",
+          });
+          this.tempSeries = this.mainChart.addLineSeries({
+            color: "#ff5c93",
+            lineWidth: 2,
+            priceScaleId: "right",
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            title: "temp",
+          });
+          this.humiditySeries = this.mainChart.addLineSeries({
+            color: "#0eb87e",
+            lineWidth: 2,
+            priceScaleId: "left",
+            title: "humidity",
+          });
+
+          this.subArea = this.subChart.addAreaSeries({
+            topColor: "rgba(103, 88, 255, 0.45)",
+            bottomColor: "rgba(103, 88, 255, 0.06)",
+            lineColor: "#7967ff",
+            lineWidth: 2,
+          });
+          this.subBars = this.subChart.addHistogramSeries({
+            color: "#7a63ff",
+            priceFormat: { type: "volume" },
+            priceScaleId: "right",
+          });
+
+          const generated = this.generateDemoData();
+          this.primarySeries.setData(generated.wind);
+          this.tempSeries.setData(generated.temp);
+          this.humiditySeries.setData(generated.humidity);
+
+          this.subArea.setData(generated.load);
+          this.subBars.setData(generated.volume);
+
+          this.mainChart.timeScale().fitContent();
+          this.subChart.timeScale().fitContent();
+          this.setupRangeSync();
+
+          this.mainChart
+            .timeScale()
+            .subscribeVisibleLogicalRangeChange(() => this.redrawOverlay());
+          this.mainChart.subscribeCrosshairMove(() => this.redrawOverlay());
+        }
+
+        generateDemoData() {
+          const start = Math.floor(Date.now() / 1000) - 72 * 3600;
+          const wind = [];
+          const temp = [];
+          const humidity = [];
+          const load = [];
+          const volume = [];
+
+          for (let i = 0; i < 216; i += 1) {
+            const time = start + i * 1200;
+            const a = Math.sin(i / 8);
+            const b = Math.cos(i / 13);
+
+            wind.push({
+              time,
+              value: 62 + 16 * a + 12 * b + (Math.random() - 0.5) * 2.6,
+            });
+            temp.push({
+              time,
+              value: 15 + 8 * Math.sin(i / 17) + 4 * b + (Math.random() - 0.5),
+            });
+            humidity.push({
+              time,
+              value: 42 + 22 * Math.cos(i / 11) + (Math.random() - 0.5) * 3,
+            });
+            load.push({
+              time,
+              value:
+                2.5 + 1.8 * Math.max(0, Math.sin(i / 10)) + (Math.random() * 0.2),
+            });
+            volume.push({
+              time,
+              value: 55 + Math.abs(35 * Math.sin(i / 15)) + Math.random() * 15,
+              color:
+                i % 2 === 0 ? "rgba(130, 108, 255, 0.85)" : "rgba(85, 66, 229, 0.78)",
+            });
+          }
+
+          return { wind, temp, humidity, load, volume };
+        }
+
+        setupRangeSync() {
+          this.mainChart
+            .timeScale()
+            .subscribeVisibleLogicalRangeChange((range) => {
+              if (!range || this.syncingRange) {
+                return;
+              }
+              this.syncingRange = true;
+              this.subChart.timeScale().setVisibleLogicalRange(range);
+              this.syncingRange = false;
+            });
+
+          this.subChart
+            .timeScale()
+            .subscribeVisibleLogicalRangeChange((range) => {
+              if (!range || this.syncingRange) {
+                return;
+              }
+              this.syncingRange = true;
+              this.mainChart.timeScale().setVisibleLogicalRange(range);
+              this.syncingRange = false;
+              this.redrawOverlay();
+            });
+        }
+
+        attachEvents() {
+          this.toggleDrawBtn.addEventListener("click", () => {
+            this.drawEnabled = !this.drawEnabled;
+            this.pendingStart = null;
+            this.hoverDataPoint = null;
+            this.toggleDrawBtn.classList.toggle("active", this.drawEnabled);
+            this.toggleDrawBtn.textContent = this.drawEnabled
+              ? "Draw Segment: ON"
+              : "Draw Segment: OFF";
+            this.setStatus(
+              this.drawEnabled
+                ? "Draw mode enabled. Click two points in main chart."
+                : "Draw mode disabled.",
+            );
+            this.redrawOverlay();
+          });
+
+          this.cancelDrawBtn.addEventListener("click", () => {
+            this.pendingStart = null;
+            this.hoverDataPoint = null;
+            this.setStatus("Current pending segment cancelled.");
+            this.redrawOverlay();
+          });
+
+          this.clearSegmentsBtn.addEventListener("click", () => {
+            this.segments = [];
+            this.pendingStart = null;
+            this.dragging = null;
+            this.saveSegments();
+            this.setStatus("Saved segments cleared.");
+            this.redrawOverlay();
+          });
+
+          this.mainPaneEl.addEventListener("mousedown", (event) =>
+            this.onPointerDown(event),
+          );
+          window.addEventListener("mousemove", (event) => this.onPointerMove(event));
+          window.addEventListener("mouseup", () => this.onPointerUp());
+        }
+
+        onPointerDown(event) {
+          if (event.button !== 0) {
+            return;
+          }
+          const pixel = this.toPixelPoint(event);
+          const handle = this.findNearestHandle(pixel.x, pixel.y, 9);
+          if (handle) {
+            this.dragging = handle;
+            this.disableChartInteraction(true);
+            this.setStatus("Dragging segment endpoint...");
+            return;
+          }
+
+          if (!this.drawEnabled) {
+            return;
+          }
+
+          const dataPoint = this.pixelToData(pixel);
+          if (!dataPoint) {
+            return;
+          }
+
+          if (!this.pendingStart) {
+            this.pendingStart = dataPoint;
+            this.setStatus("Start point captured. Click another point for end.");
+          } else {
+            const segment = {
+              id: `seg-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+              start: this.pendingStart,
+              end: dataPoint,
+            };
+            this.segments.push(segment);
+            this.pendingStart = null;
+            this.saveSegments();
+            this.setStatus("Segment created and persisted.");
+          }
+          this.redrawOverlay();
+        }
+
+        onPointerMove(event) {
+          const pixel = this.toPixelPoint(event);
+          const inside = this.isInsideMainPane(pixel);
+          if (!inside) {
+            this.hoverDataPoint = null;
+            if (!this.dragging) {
+              this.redrawOverlay();
+            }
+            return;
+          }
+
+          if (this.dragging) {
+            const newData = this.pixelToData(pixel);
+            if (!newData) {
+              return;
+            }
+            const targetSegment = this.segments.find(
+              (item) => item.id === this.dragging.segmentId,
+            );
+            if (!targetSegment) {
+              return;
+            }
+            targetSegment[this.dragging.pointKey] = newData;
+            this.redrawOverlay();
+            return;
+          }
+
+          this.hoverDataPoint = this.pixelToData(pixel);
+          this.redrawOverlay();
+        }
+
+        onPointerUp() {
+          if (!this.dragging) {
+            return;
+          }
+          this.dragging = null;
+          this.disableChartInteraction(false);
+          this.saveSegments();
+          this.setStatus("Segment endpoint updated and persisted.");
+        }
+
+        disableChartInteraction(disabled) {
+          this.mainChart.applyOptions({
+            handleScroll: disabled
+              ? {
+                  mouseWheel: false,
+                  pressedMouseMove: false,
+                  horzTouchDrag: false,
+                  vertTouchDrag: false,
+                }
+              : {
+                  mouseWheel: true,
+                  pressedMouseMove: true,
+                  horzTouchDrag: true,
+                  vertTouchDrag: false,
+                },
+            handleScale: disabled
+              ? {
+                  mouseWheel: false,
+                  pinch: false,
+                  axisPressedMouseMove: false,
+                }
+              : {
+                  mouseWheel: true,
+                  pinch: true,
+                  axisPressedMouseMove: {
+                    time: true,
+                    price: true,
+                  },
+                },
+          });
+        }
+
+        isInsideMainPane(pixel) {
+          return (
+            pixel.x >= 0 &&
+            pixel.y >= 0 &&
+            pixel.x <= this.mainPaneEl.clientWidth &&
+            pixel.y <= this.mainPaneEl.clientHeight
+          );
+        }
+
+        toPixelPoint(event) {
+          const rect = this.mainPaneEl.getBoundingClientRect();
+          return {
+            x: event.clientX - rect.left,
+            y: event.clientY - rect.top,
+          };
+        }
+
+        pixelToData(pixel) {
+          const time = this.mainChart.timeScale().coordinateToTime(pixel.x);
+          const price = this.primarySeries.coordinateToPrice(pixel.y);
+          if (time === null || time === undefined || price === null || price === undefined) {
+            return null;
+          }
+          const normalizedTime = this.normalizeTime(time);
+          if (normalizedTime === null) {
+            return null;
+          }
+          return {
+            time: normalizedTime,
+            price: Number(price.toFixed(3)),
+          };
+        }
+
+        normalizeTime(time) {
+          if (typeof time === "number" && Number.isFinite(time)) {
+            return Math.round(time);
+          }
+          if (typeof time === "object" && time !== null && "year" in time) {
+            return Math.floor(
+              Date.UTC(time.year, time.month - 1, time.day) / 1000,
+            );
+          }
+          return null;
+        }
+
+        dataToPixel(point) {
+          const x = this.mainChart.timeScale().timeToCoordinate(point.time);
+          const y = this.primarySeries.priceToCoordinate(point.price);
+          if (x === null || x === undefined || y === null || y === undefined) {
+            return null;
+          }
+          return { x, y };
+        }
+
+        findNearestHandle(x, y, threshold) {
+          let winner = null;
+          let minDistance = Number.POSITIVE_INFINITY;
+          for (const segment of this.segments) {
+            for (const pointKey of ["start", "end"]) {
+              const point = this.dataToPixel(segment[pointKey]);
+              if (!point) {
+                continue;
+              }
+              const dx = point.x - x;
+              const dy = point.y - y;
+              const distance = Math.sqrt(dx * dx + dy * dy);
+              if (distance < threshold && distance < minDistance) {
+                minDistance = distance;
+                winner = { segmentId: segment.id, pointKey };
+              }
+            }
+          }
+          return winner;
+        }
+
+        redrawOverlay() {
+          const dpr = window.devicePixelRatio || 1;
+          const width = this.mainPaneEl.clientWidth;
+          const height = this.mainPaneEl.clientHeight;
+          this.overlay.width = Math.max(1, Math.floor(width * dpr));
+          this.overlay.height = Math.max(1, Math.floor(height * dpr));
+          this.overlay.style.width = `${width}px`;
+          this.overlay.style.height = `${height}px`;
+          this.overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          this.overlayCtx.clearRect(0, 0, width, height);
+
+          for (const segment of this.segments) {
+            this.drawSegment(segment.start, segment.end, "#4c62ff", 2);
+            this.drawHandle(segment.start, "#ffffff", "#4c62ff");
+            this.drawHandle(segment.end, "#ffffff", "#4c62ff");
+          }
+
+          if (this.pendingStart) {
+            this.drawHandle(this.pendingStart, "#ffffff", "#ff8d2c");
+            if (this.hoverDataPoint) {
+              this.drawSegment(
+                this.pendingStart,
+                this.hoverDataPoint,
+                "#ff8d2c",
+                1.5,
+                [5, 4],
+              );
+            }
+          }
+        }
+
+        drawSegment(start, end, strokeStyle, lineWidth, dash = []) {
+          const p1 = this.dataToPixel(start);
+          const p2 = this.dataToPixel(end);
+          if (!p1 || !p2) {
+            return;
+          }
+          this.overlayCtx.save();
+          this.overlayCtx.strokeStyle = strokeStyle;
+          this.overlayCtx.lineWidth = lineWidth;
+          this.overlayCtx.setLineDash(dash);
+          this.overlayCtx.beginPath();
+          this.overlayCtx.moveTo(p1.x, p1.y);
+          this.overlayCtx.lineTo(p2.x, p2.y);
+          this.overlayCtx.stroke();
+          this.overlayCtx.restore();
+        }
+
+        drawHandle(point, fillStyle, strokeStyle) {
+          const p = this.dataToPixel(point);
+          if (!p) {
+            return;
+          }
+          this.overlayCtx.save();
+          this.overlayCtx.fillStyle = fillStyle;
+          this.overlayCtx.strokeStyle = strokeStyle;
+          this.overlayCtx.lineWidth = 2;
+          this.overlayCtx.beginPath();
+          this.overlayCtx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
+          this.overlayCtx.fill();
+          this.overlayCtx.stroke();
+          this.overlayCtx.restore();
+        }
+
+        saveSegments() {
+          try {
+            localStorage.setItem(this.storageKey, JSON.stringify(this.segments));
+          } catch (error) {
+            this.setStatus(`Save failed: ${error.message}`);
+          }
+        }
+
+        loadSegments() {
+          try {
+            const text = localStorage.getItem(this.storageKey);
+            if (!text) {
+              return [];
+            }
+            const parsed = JSON.parse(text);
+            if (!Array.isArray(parsed)) {
+              return [];
+            }
+            return parsed
+              .map((item) => ({
+                id:
+                  typeof item.id === "string"
+                    ? item.id
+                    : `seg-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+                start: this.normalizeStoredPoint(item.start),
+                end: this.normalizeStoredPoint(item.end),
+              }))
+              .filter((item) => item.start && item.end);
+          } catch {
+            return [];
+          }
+        }
+
+        normalizeStoredPoint(point) {
+          if (!point || typeof point !== "object") {
+            return null;
+          }
+          const time = Number(point.time);
+          const price = Number(point.price);
+          if (!Number.isFinite(time) || !Number.isFinite(price)) {
+            return null;
+          }
+          return {
+            time: Math.round(time),
+            price: Number(price.toFixed(3)),
+          };
+        }
+
+        handleResize() {
+          const width = this.mainChartEl.clientWidth;
+          this.mainChart.resize(width, this.mainChartEl.clientHeight);
+          this.subChart.resize(this.subChartEl.clientWidth, this.subChartEl.clientHeight);
+          this.redrawOverlay();
+        }
+
+        setStatus(message) {
+          this.statusEl.textContent = message;
+        }
+      }
+
+      new LightweightTwoPaneDemo();
+    </script>
+  </body>
+</html>
